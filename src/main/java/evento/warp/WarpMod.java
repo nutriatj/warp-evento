@@ -24,21 +24,30 @@ public class WarpMod implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(WarpPayload.ID, WarpPayload.CODEC);
         CommandRegistrationCallback.EVENT.register((dispatcher, access, env) ->
             dispatcher.register(literal("eon").requires(s -> s.hasPermissionLevel(2))
-                .then(argument("jugadores", EntityArgumentType.players())
+                .then(literal("tp").then(argument("jugadores", EntityArgumentType.players())
                     .then(argument("destino", Vec3ArgumentType.vec3()).executes(ctx -> {
                         Vec3d pos = Vec3ArgumentType.getVec3(ctx, "destino");
                         var players = EntityArgumentType.getPlayers(ctx, "jugadores");
                         for (ServerPlayerEntity p : players) {
-                            ServerPlayNetworking.send(p, new WarpPayload());
+                            ServerPlayNetworking.send(p, new WarpPayload(0));
                             pending.add(new Pending(p, pos));
                         }
                         return players.size();
-                    })))));
+                    }))))
+                .then(literal("negro").then(argument("jugadores", EntityArgumentType.players())
+                    .executes(ctx -> negro(EntityArgumentType.getPlayers(ctx, "jugadores"), 1))
+                    .then(literal("off")
+                        .executes(ctx -> negro(EntityArgumentType.getPlayers(ctx, "jugadores"), 2)))))));
         ServerTickEvents.END_SERVER_TICK.register(server -> pending.removeIf(w -> {
             if (--w.ticks > 0) return false;
             if (!w.player.isDisconnected())
                 w.player.teleport(w.player.getServerWorld(), w.pos.x, w.pos.y, w.pos.z, w.player.getYaw(), w.player.getPitch());
             return true;
         }));
+    }
+
+    private static int negro(java.util.Collection<ServerPlayerEntity> players, int mode) {
+        for (ServerPlayerEntity p : players) ServerPlayNetworking.send(p, new WarpPayload(mode));
+        return players.size();
     }
 }

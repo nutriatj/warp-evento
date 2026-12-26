@@ -5,7 +5,12 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.network.AbstractClientPlayerEntity;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.client.render.*;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.MathHelper;
@@ -15,19 +20,46 @@ import java.util.Random;
 public class WarpClient implements ClientModInitializer {
     private static final int END = 140;
     private int age = -1;
+    private boolean black;
 
     @Override public void onInitializeClient() {
         ClientPlayNetworking.registerGlobalReceiver(WarpPayload.ID, (payload, context) -> {
+            if (payload.mode() != 0) { black = payload.mode() == 1; return; }
             age = 0;
             context.player().playSound(SoundEvents.BLOCK_PORTAL_TRIGGER, 0.6f, 1.4f);
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (client.world == null) age = -1;
+            if (client.world == null) { age = -1; black = false; }
             else if (age >= 0 && !client.isPaused() && ++age > END) age = -1;
+        });
+        WorldRenderEvents.LAST.register(context -> {
+            if (black) onlyPlayers(context);
         });
         HudRenderCallback.EVENT.register((ctx, counter) -> {
             if (age >= 0) draw(ctx, age + counter.getTickDelta(false));
         });
+    }
+
+    // Borra el mundo ya dibujado y vuelve a pintar solo a los jugadores
+    private static void onlyPlayers(WorldRenderContext context) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        VertexConsumerProvider.Immediate consumers = client.getBufferBuilders().getEntityVertexConsumers();
+        consumers.draw();
+        RenderSystem.depthMask(true);
+        RenderSystem.clearColor(0, 0, 0, 1);
+        RenderSystem.clear(0x4100, MinecraftClient.IS_SYSTEM_MAC); // color y profundidad
+        float delta = context.tickCounter().getTickDelta(false);
+        Vec3d cam = context.camera().getPos();
+        for (AbstractClientPlayerEntity p : context.world().getPlayers()) {
+            if (p == context.camera().getFocusedEntity() && !context.camera().isThirdPerson()) continue;
+            client.getEntityRenderDispatcher().render(p,
+                MathHelper.lerp(delta, p.lastRenderX, p.getX()) - cam.x,
+                MathHelper.lerp(delta, p.lastRenderY, p.getY()) - cam.y,
+                MathHelper.lerp(delta, p.lastRenderZ, p.getZ()) - cam.z,
+                MathHelper.lerp(delta, p.prevYaw, p.getYaw()),
+                delta, context.matrixStack(), consumers, 15728880);
+        }
+        consumers.draw();
     }
 
     // 0-30 oscurece, 30-80 túnel negro, 80-100 invertido, 100-120 blanco, 120-140 llegada en negro
